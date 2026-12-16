@@ -10,7 +10,10 @@
 set -u
 
 CHROME_URL="http://127.0.0.1:9222/json/version"
-CHROME_ARGS="--headless --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 --user-data-dir=$HOME/.dsh/chromium-shared about:blank"
+# 防后台节流三件套：与 Puppeteer 自 launch 时的默认注入对齐——attach 模式（chrome-devtools-mcp
+# --browser-url 连本实例）不会带这些 flag；缺失时非活跃 tab 合成器停帧，
+# Page.captureScreenshot 等不到新帧而挂死（多会话共享、tab 跨会话累积后必现截图超时）。
+CHROME_ARGS="--headless --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 --user-data-dir=$HOME/.dsh/chromium-shared about:blank"
 
 if curl -sf "$CHROME_URL" >/dev/null 2>&1; then
   exit 0
