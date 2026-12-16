@@ -1,0 +1,5 @@
+#!/bin/bash
+# game <游戏名> [args...]：在 game 容器内运行终端游戏，等价 ./run.sh game <游戏名>。
+# 例：game bastet、game nethack、game crawl。
+# 游戏在 /usr/games（login shell PATH 自动包含）；交互游玩须在 TTY 下运行（run.sh 自动加 -t）。
+docker-run game "$@"

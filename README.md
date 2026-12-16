@@ -80,6 +80,7 @@ docker/
 | [dbx](containers/tools/dbx/README.md)             | dbx       | `docker-dbx:latest` | 数据库 Web 客户端（端口 4224） |
 | [hermes](containers/tools/hermes/README.md)       | hermes    | `docker-hermes:v2026.6.5` | AI 自学习代理 |
 | [dsh](containers/tools/dsh/README.md)             | dsh       | `docker-dsh:0.2.0-rc.2` | DeepSeek Harness AI 代理 |
+| [game](containers/tools/game/README.md)           | game      | `docker-game:1.0.0` | 终端游戏合集（roguelike/街机/益智/文字冒险） |
 | cloudflared                                       | cloudflared | `cloudflare/cloudflared:2026.10.0` | Cloudflare 命名隧道（host 网络，回源 localhost） |
 
 > 镜像列为 compose 实际使用的标签（构建产物 `docker-<服务>:<版本>`，版本由 `.env` 变量控制；`cloudflared` 直接用官方镜像）；各服务的基础镜像、详细说明、配置参数与使用方式见对应目录下的 `README.md`。
@@ -103,7 +104,7 @@ docker/
 | `docker-compose.yml`    | networks + include                   |
 | `compose/services.yml`  | mysql, postgres, redis, rabbitmq, mongo, elasticsearch, nginx, rocketmq-namesrv, rocketmq-broker |
 | `compose/languages.yml` | fpm, node, java, go, python, rust, ruby |
-| `compose/tools.yml`     | kubectl, dbx, hermes, dsh, cloudflared |
+| `compose/tools.yml`     | kubectl, dbx, hermes, dsh, game, cloudflared |
 
 所有文件由入口 `docker-compose.yml` 通过 `include` 自动合并，`run.sh`、`build.sh` 无需任何改动。
 

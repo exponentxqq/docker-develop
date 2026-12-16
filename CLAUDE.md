@@ -24,7 +24,7 @@ docker compose config --no-path-resolution
 
 ## Architecture
 
-Multi-service Docker dev environment, 21 services — 20 on a single `backend` bridge network (`cloudflared` uses host networking). Services are addressed by container name (no static IPs).
+Multi-service Docker dev environment, 22 services — 21 on a single `backend` bridge network (`cloudflared` uses host networking). Services are addressed by container name (no static IPs).
 
 **Compose split via `include` (Compose v2.20+):**
 
@@ -32,13 +32,13 @@ Multi-service Docker dev environment, 21 services — 20 on a single `backend` b
 docker-compose.yml          → networks + include directives
 compose/services.yml        → mysql, postgres, redis, rabbitmq, mongo, elasticsearch, nginx, rocketmq-namesrv, rocketmq-broker
 compose/languages.yml       → fpm, node, java, go, python, rust, ruby
-compose/tools.yml           → kubectl, dbx, hermes, dsh, cloudflared
+compose/tools.yml           → kubectl, dbx, hermes, dsh, game, cloudflared
 ```
 
 **Container directories** are organized under `containers/` mirroring the compose split:
 - `containers/services/` — mysql, postgres, redis, rabbitmq, mongo, elasticsearch, nginx, rocketmq
 - `containers/languages/` — fpm, node, java, go, python, rust, ruby
-- `containers/tools/` — kubectl, dbx, hermes, dsh
+- `containers/tools/` — kubectl, dbx, hermes, dsh, game
 
 All paths in sub-files are relative to the **including file** (`docker-compose.yml`), not the sub-file itself. Paths use `../` prefix to reach the repo root (e.g., `context: ../containers/languages/node`, `../cache/pnpm-cache`).
 
@@ -81,7 +81,7 @@ dsh（AI 开发工具）容器已接入 docker：挂载宿主 socket（`group_ad
 ## bin/ Scripts
 
 Shell scripts in `bin/` wrap `run.sh` for direct invocation from host:
-`bin/pnpm` → `run.sh node pnpm "$@"`（同构：`bin/mvn` → java 容器；`bin/shoko` → ruby 容器跑 shoko 终端阅读器；Gradle 用项目自带 `./gradlew`，无包装脚本；`bin/java` 已移除——宿主裸 java 为宿主 JDK 供编辑器 LSP 使用，dsh 会话内 java 由镜像内置 `/usr/local/bin/java` 包装转发）
+`bin/pnpm` → `run.sh node pnpm "$@"`（同构：`bin/mvn` → java 容器；`bin/game` → game 容器跑终端游戏；`bin/shoko` → ruby 容器跑 shoko 终端阅读器；Gradle 用项目自带 `./gradlew`，无包装脚本；`bin/java` 已移除——宿主裸 java 为宿主 JDK 供编辑器 LSP 使用，dsh 会话内 java 由镜像内置 `/usr/local/bin/java` 包装转发）
 
 Add `~/develop/docker/bin` to host `$PATH` to use them anywhere.
 

@@ -187,6 +187,52 @@ services:
     networks:
       - backend
 
+  game:
+    build:
+      context: ../containers/tools/game
+      dockerfile: Dockerfile
+      args:
+        - UBUNTU_VERSION=${UBUNTU_VERSION}
+        - HOST_UID=${HOST_UID}
+        - HOST_GID=${HOST_GID}
+        - HOST_USER=${HOST_USER}
+    container_name: game
+    image: docker-game:${GAME_VERSION:-1.0.0}
+    # dwarf-fortress 世界生成等场景吃内存，默认放宽到 1g（kubectl 的 128m 不够）
+    mem_limit: ${GAME_MEM_LIMIT:-1g}
+    tty: true
+    environment:
+      # 时区与宿主对齐（游戏无强依赖，仅习惯一致）
+      - TZ=${HOST_TZ:-Asia/Shanghai}
+      # dwarf-fortress 为 SDL 版（非 curses）：直连宿主 X 显示（与 node 容器同款挂载），
+      # 无 X 环境时其余纯终端游戏不受影响；值固化在 .env 的 DISPLAY（compose 从任意
+      # 环境解析结果一致，否则从无 DISPLAY 的 shell 重建时会静默变空）
+      - DISPLAY=${DISPLAY:-}
+      # X 鉴权：X server 默认校验 MIT-MAGIC-COOKIE，只挂 socket 会报
+      # "Authorization required, but no authorization protocol specified"；
+      # 挂宿主 cookie 文件并经 XAUTHORITY 指认（cookie 条目按 display 号匹配）
+      - XAUTHORITY=/home/docker/.Xauthority
+    volumes:
+      # 存档/高分榜持久化（NetHack/crawl/bsdgames 均写 /var/games）：
+      # named volume 首次创建自动播种镜像内容（同 volta-cache 语义），容器重建不丢存档
+      - game-data:/var/games
+      - /data/tmp:/tmp
+      # dwarf-fortress（SDL 版）经宿主 X socket 出窗口
+      - /tmp/.X11-unix:/tmp/.X11-unix
+      # X cookie（与 X11 socket 配套，见上方 XAUTHORITY 注释）
+      - ${HOST_HOME}/.Xauthority:/home/docker/.Xauthority:ro
+      # DF 用户数据持久化：Debian wrapper 把可写目录映射进 XDG 目录
+      # （存档 ~/.local/share/dwarf-fortress/run/data/save、配置 ~/.config/dwarf-fortress/data/init/init.txt），
+      # 卷所有权由镜像预创建目录播种（见 Dockerfile），容器重建不丢要塞存档
+      - game-df-data:/home/docker/.local/share/dwarf-fortress
+      - game-df-config:/home/docker/.config/dwarf-fortress
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - backend
+
   cloudflared:
     image: cloudflare/cloudflared:${CLOUDFLARED_VERSION}
     container_name: cloudflared
@@ -210,3 +256,6 @@ services:
 
 volumes:
   dbx-data:
+  game-data:
+  game-df-data:
+  game-df-config:
