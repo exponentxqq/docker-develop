@@ -1,0 +1,12 @@
+#!/bin/bash
+# shoko <电子书> [args...]：在 ruby 容器内运行 shoko 终端阅读器，等价 ./run.sh ruby shoko <args>。
+# shoko 为 TUI：须在 TTY 下运行（run.sh 自动加 -t，docker CLI 透传宿主 TERM）。
+# 例：shoko ~/Documents/book/entertainment/《普罗之主》.azw3
+#
+# shoko 0.1.5 上游 bug：解析缓存命中（warm open）时文档不加载——渲染只剩章节标题空框架、
+# 正文为空、j/k 滚动无效（实测 warm 稳定复现约 15 次，cold open 全部正常）。
+# 启动前清解析缓存强制每次 cold open 绕过；代价是每次重新解析（16MB azw3 约数秒出首帧）。
+# 上游修复后可移除该清理（跟踪：sr.ht/~shayan/Shoko）。
+args=""
+for a in "$@"; do args+=" $(printf '%q' "$a")"; done
+docker-run ruby "rm -rf /home/docker/.cache/shoko/* 2>/dev/null; shoko$args"

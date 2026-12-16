@@ -223,6 +223,47 @@ services:
     networks:
       - backend
 
+  ruby:
+    build:
+      context: ../containers/languages/ruby
+      dockerfile: Dockerfile
+      args:
+        - RUBY_VERSION=${RUBY_VERSION}
+        - SHOKO_VERSION=${SHOKO_VERSION}
+        - HOST_UID=${HOST_UID}
+        - HOST_GID=${HOST_GID}
+        - HOST_USER=${HOST_USER}
+    container_name: ruby
+    image: docker-ruby:${RUBY_VERSION}
+    environment:
+      # 时区与宿主对齐（阅读进度时间戳一致）
+      - TZ=${HOST_TZ:-Asia/Shanghai}
+    # 纯 CLI/TUI 容器：无端口映射、无 X11；TUI 交互靠 run.sh 的 -t + TERM 透传
+    tty: true
+    user: ${HOST_UID}:${HOST_GID}
+    volumes:
+      # 书籍等用户文件同路径挂载（shoko 在任意目录可直接打开 ~/Documents 下电子书）
+      - ${HOST_HOME}:${HOST_HOME}
+      # 用户级 gem（含预装 shoko）：named volume 首挂播种镜像内容，容器重建不丢；
+      # Ruby minor 升级（ABI 目录变更）后需 run.sh ruby "gem install shoko" 重装进 volume
+      - ruby-gems:/home/docker/.local/share/gem
+      # shoko 配置/阅读进度与书籍解析缓存持久化（重建容器不丢进度；
+      # 强杀/崩溃留下的脏进度会导致启动 NoMethodError，删 volume 内 progress.json 恢复）
+      - ruby-shoko-config:/home/docker/.config/shoko
+      - ruby-shoko-cache:/home/docker/.cache/shoko
+      - ../common/.zshrc:/home/docker/.zshrc
+      - ../common/.vimrc:/home/docker/.vimrc
+      - /data/tmp:/tmp
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - backend
+
 volumes:
   volta-cache:
   conda-envs:
+  ruby-gems:
+  ruby-shoko-config:
+  ruby-shoko-cache:

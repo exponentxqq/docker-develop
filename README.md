@@ -1,6 +1,6 @@
 # docker-develop
 
-个人开发环境的 Docker 编排，20 个容器覆盖数据库、缓存、搜索引擎、Web 代理、语言运行时和辅助工具。
+个人开发环境的 Docker 编排，21 个容器覆盖数据库、缓存、搜索引擎、Web 代理、语言运行时和辅助工具。
 
 ## 快速开始
 
@@ -70,6 +70,7 @@ docker/
 | [go](containers/languages/go/README.md)         | go     | `docker-go:1.27`   | Go 工具链                    |
 | [python](containers/languages/python/README.md) | python | `docker-python:26.1.1`      | Conda + UV 双工具链          |
 | [rust](containers/languages/rust/README.md)     | rust   | `docker-rust:1.95`       | Rust + Cargo + gdb           |
+| [ruby](containers/languages/ruby/README.md)     | ruby   | `docker-ruby:4.0`        | Ruby 4 + shoko 终端电子书阅读器 |
 
 ### 辅助工具
 
@@ -101,7 +102,7 @@ docker/
 | ----------------------- | ------------------------------------ |
 | `docker-compose.yml`    | networks + include                   |
 | `compose/services.yml`  | mysql, postgres, redis, rabbitmq, mongo, elasticsearch, nginx, rocketmq-namesrv, rocketmq-broker |
-| `compose/languages.yml` | fpm, node, java, go, python, rust    |
+| `compose/languages.yml` | fpm, node, java, go, python, rust, ruby |
 | `compose/tools.yml`     | kubectl, dbx, hermes, dsh, cloudflared |
 
 所有文件由入口 `docker-compose.yml` 通过 `include` 自动合并，`run.sh`、`build.sh` 无需任何改动。
