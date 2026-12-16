@@ -6,7 +6,9 @@ FROM node:${NODE_VERSION}-slim
 # python3/make/g++: node-pty 等原生模块编译
 # procps: 提供 pkill，供 bin/ 包装脚本的清理逻辑使用
 # openssh-client: git ssh remote（codeup 等）fetch/push 所需；密钥经 compose 只读挂载，不进镜像
-RUN apt-get update && \
+# deb.debian.org 直连在 TUN 环境下不稳定（实测可 <250KB/s 且中途挂起），换清华镜像
+RUN sed -i 's|deb\.debian\.org|mirrors.tuna.tsinghua.edu.cn|g' /etc/apt/sources.list.d/debian.sources && \
+  apt-get update && \
   apt-get install -y --no-install-recommends \
   curl wget ca-certificates git python3 make g++ procps openssh-client \
   chromium chromium-sandbox fonts-noto-cjk \
@@ -15,19 +17,30 @@ RUN apt-get update && \
 # docker CLI + buildx/compose 插件（静态二进制，pin 版本与宿主对齐；dsh 会话经 socket 操作宿主 daemon）
 # buildx：会话内 docker compose build 走 BuildKit（无插件时 compose 回退内嵌 classic builder，
 # 不支持 COPY --chmod 等 BuildKit 语法）；默认 builder 为 docker driver，复用宿主 daemon 内建
-# BuildKit，与宿主构建共享层缓存。docker buildx version 兼作装完自校验（失败破层缓存重试）
+# BuildKit，与宿主构建共享层缓存。docker buildx version 兼作装完自校验（失败破层缓存重试）。
+# 三件二进制经 build context 的 dist/ 预置（升级流程在宿主侧以 16 路分片并发下载落盘）：
+# RUN 沙箱直连与 daemon 侧 ADD 在 TUN 网关下均会挂起或龟速（实测 ADD 28 分钟零进展，
+# 单连接 ~300KB/s；16 路分片并发后 187MB 约 1 分钟拉完），COPY 直读 context 绕开全部
+# 网络环节。sha256 以字面量 pin 内容哈希：compose 有官方 release 附件核对一致
+# （40343e21…），docker/buildx 官方无 checksum 附件（404），值取首次官方源下载时的
+# 本地计算结果——与文末 gh 层 --checksum 的 pin 模型一致，防供应链漂移。
 ARG DOCKER_CLI_VERSION=29.9.0
 ARG DOCKER_COMPOSE_VERSION=v5.6.0
 ARG DOCKER_BUILDX_VERSION=v0.38.0
-RUN curl -fsSL "https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER_CLI_VERSION}.tgz" \
-      | tar -xz -C /usr/local/bin --strip-components=1 docker/docker && \
+COPY dist/docker-${DOCKER_CLI_VERSION}.tgz \
+     dist/docker-compose-linux-x86_64 \
+     dist/buildx-${DOCKER_BUILDX_VERSION}.linux-amd64 \
+     /tmp/docker-dist/
+RUN cd /tmp/docker-dist && \
+    echo "33e1ab8b63d14bca449f7a3d30d7f6aa669daa544e60a86b17fec87f61afe2b4  docker-${DOCKER_CLI_VERSION}.tgz" | sha256sum -c - && \
+    echo "40343e21ca777173e69cff5dbafeb37c6f81f3b0d57d9e597f036e95eb63e76a  docker-compose-linux-x86_64" | sha256sum -c - && \
+    echo "4fe4cc38adf48169132749b6ca22a990928db0118e3407584ee553723115d287  buildx-${DOCKER_BUILDX_VERSION}.linux-amd64" | sha256sum -c - && \
+    tar -xz -f docker-${DOCKER_CLI_VERSION}.tgz -C /usr/local/bin --strip-components=1 docker/docker && \
     mkdir -p /usr/local/lib/docker/cli-plugins && \
-    curl -fsSL "https://github.com/docker/compose/releases/download/${DOCKER_COMPOSE_VERSION}/docker-compose-linux-x86_64" \
-      -o /usr/local/lib/docker/cli-plugins/docker-compose && \
-    chmod +x /usr/local/lib/docker/cli-plugins/docker-compose && \
-    curl -fsSL "https://github.com/docker/buildx/releases/download/${DOCKER_BUILDX_VERSION}/buildx-${DOCKER_BUILDX_VERSION}.linux-amd64" \
-      -o /usr/local/lib/docker/cli-plugins/docker-buildx && \
-    chmod +x /usr/local/lib/docker/cli-plugins/docker-buildx && \
+    mv docker-compose-linux-x86_64 /usr/local/lib/docker/cli-plugins/docker-compose && \
+    mv buildx-${DOCKER_BUILDX_VERSION}.linux-amd64 /usr/local/lib/docker/cli-plugins/docker-buildx && \
+    chmod +x /usr/local/lib/docker/cli-plugins/docker-compose /usr/local/lib/docker/cli-plugins/docker-buildx && \
+    cd / && rm -rf /tmp/docker-dist && \
     docker --version && docker compose version && docker buildx version
 
 # dsh 会话专用 java 包装（/usr/local/bin 已在 PATH，无需 entrypoint 改动）：
@@ -44,6 +57,11 @@ RUN userdel -r node 2>/dev/null || true; \
 # 全局安装需要写 /usr/local，必须在切换用户前以 root 执行
 ARG DSH_VERSION=latest
 ARG PNPM_VERSION=10
+# npm 源默认走 npmmirror（国内 CDN；@deepseek-ai 家族全量同步、tarball
+# integrity 与官方一致）。dsh 全家桶含 100MB 级 libreoffice 平台二进制，
+# TUN 直连官方源不稳（实测可挂起 30 分钟以上）；需要官方源时以
+# --build-arg NPM_REGISTRY=https://registry.npmjs.org 覆盖。
+ARG NPM_REGISTRY=https://registry.npmmirror.com
 # openspec: spec 驱动开发 CLI（agent/skills 中的 openspec-* skill 依赖）
 # @dbx-app/mcp-server: dbx MCP server（dsh-mcp-client 经 npx 启动，预装免下载）
 # codebase-memory-mcp: 不在镜像内安装，二进制来自宿主 npm 全局包目录（compose 只读挂载到 /usr/local/lib/cbm-host）
@@ -57,7 +75,7 @@ ARG DBX_MCP_VERSION=latest
 # npm 11 全局安装不提升（hoist）optional 依赖，原生包位于包内嵌套路径。装完校验其落盘；
 # 并入同一 RUN 以便失败时破掉本层缓存、下次构建自动重试安装
 # （镜像与上方 docker CLI 同为 x86_64 专用，平台写死）。
-RUN npm install -g pnpm@${PNPM_VERSION} @deepseek-ai/dsh@${DSH_VERSION} \
+RUN npm_config_registry="$NPM_REGISTRY" npm install -g pnpm@${PNPM_VERSION} @deepseek-ai/dsh@${DSH_VERSION} \
   @fission-ai/openspec@${OPENSPEC_VERSION} @dbx-app/mcp-server@${DBX_MCP_VERSION} && \
   dsh --version && openspec --version && \
   test -f /usr/local/lib/node_modules/@dbx-app/mcp-server/node_modules/@dbx-app/mcp-linux-x64-gnu/bin/dbx-mcp

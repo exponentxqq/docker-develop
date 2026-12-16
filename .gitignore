@@ -42,3 +42,6 @@ openclaw/config
 
 .claude
 .mcp.json
+
+# dsh 镜像预下载的 docker CLI 三件（Dockerfile COPY 消费，见该文件注释；勿入 git）
+containers/tools/dsh/dist/
