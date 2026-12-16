@@ -36,6 +36,17 @@ tty_flag=""
 # stdout 被管道捕获时仍加 -t 导致 Docker 合并 stdout/stderr
 [ -t 0 ] && [ -t 1 ] && tty_flag="-t"
 
+# docker exec 分配的 pty 初始 winsize 为 0x0（CLI 的 resize 与容器内进程启动存在竞态），
+# TUI/尺寸敏感程序（shoko、终端游戏等）读 IO.console.winsize/stty 得 0 会直接抛错。
+# tty 模式下命令前先同步宿主终端尺寸；tput/stty 不可用或失败时静默跳过，不影响普通命令
+if [ -n "$tty_flag" ]; then
+  rows=$(tput lines 2>/dev/null)
+  cols=$(tput cols 2>/dev/null)
+  if [ -n "$rows" ] && [ -n "$cols" ]; then
+    command="stty rows $rows cols $cols 2>/dev/null; $command"
+  fi
+fi
+
 # 将补全相关的环境变量传入容器（pnpm / npm 等命令的 tab 补全需要）
 env_args=""
 for var in SHELL COMP_CWORD COMP_LINE COMP_POINT COMP_WORDS COMP_KEY COMP_TYPE; do
