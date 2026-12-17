@@ -137,6 +137,16 @@ services:
       # 才能共享同一 daemon/索引库，否则报 "different cache directory" 拒连。
       # 与 volumes 的 ${CBM_DATA_PATH}:${CBM_DATA_PATH} 挂载配套。
       - CBM_CACHE_DIR=${CBM_DATA_PATH:-/data/codebase-memory-mcp}
+      # buildx 客户端状态目录（builder activity 等）重定向到 ~/.cache：会话沙箱
+      # （workspace-write）可写根不含 ~/.docker，buildx 写 activity 文件被拒，build 报
+      # "failed to update builder last activity time: ... permission denied"——只影响
+      # cwd 非 /home/docker 的会话（workstation 等项目工作区必中，2026-11-15 起 16 例）。
+      # ~/.cache 由 multi-root commonRoots（dotfiles profile）授予所有工作区可写且镜像
+      # 预建属主；buildx 自动创建缺失子目录，default（docker driver）builder 无本地
+      # 状态依赖，重定向零副作用。放 compose 而非 Dockerfile ENV：前提（.cache 可写）
+      # 是本部署配置的事实；环境级注入与镜像 ENV 同入容器 Config.Env，docker exec
+      # （run.sh 链路）同样继承（同 GH_CONFIG_DIR 用 ENV 不用 entrypoint 的理由）
+      - BUILDX_CONFIG=/home/docker/.cache/dsh-buildx
     env_file:
       # 宿主统一密钥文件（DEEPSEEK_API_KEY / ZAI_API_KEY / OPENCODE_GO_API_KEY 等）。
       # dsh 凭据解析优先级：容器环境变量 > credentials.yaml > dotenv，故由此注入的 key 压过 UI 写入的值。
