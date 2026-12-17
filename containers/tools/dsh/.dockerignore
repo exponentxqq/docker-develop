@@ -1,0 +1,3 @@
+# 三件静态二进制已改为构建期网络获取（Dockerfile 内 ADD/RUN），context 无需携带
+# 182MB 本地产物，排除以加速 context 传输（dist/ 本身也已 .gitignore，仅本地留存备用）
+dist/
