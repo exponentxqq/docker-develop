@@ -12,7 +12,7 @@
 | 1 | docker | `containers/services/nginx/Dockerfile` | 构建期补齐 envsubst 的模板目录与输出目录 | 第 16 行 RUN 链追加 `mkdir -p /etc/nginx/templates /etc/nginx/conf-runtime`（与既有 `mkdir /nginx && mkdir /nginx/log` 同一 RUN） |
 | 2 | docker | `containers/services/nginx/nginx.conf` | http 块接线运行时生成的 devportal 配置 | 第 47 行 `include /etc/nginx/conf.d/*.conf;` **之后**加一行 `include /etc/nginx/conf-runtime/devportal.conf;`（**1.72 修正 A3：精确路径**——模板未渲染时 `nginx -t` 直接失败、fail-closed，而非通配 include 的静默落缺省 vhost）；不设 `default_server`，保持既有站点仍是缺省 server |
 | 3 | docker | `containers/services/nginx/devportal.conf.template`（**新建**，入库） | 通配子域 → 宿主发布端口的映射反代定义 | 3 个 `map`（端口白名单提取 / Connection / X-Forwarded-Proto）+ 1 个 `server`（`server_name *.xuqinqin.men`、Basic Auth、白名单外 404、`proxy_pass http://${DOCKER_HOST_IP}:$devportal_port`） |
-| 4 | docker | `containers/services/nginx/devportal.htpasswd`（**新建**，不入库） | Basic Auth 凭证文件 | 单行 `devuser:$apr1$<salt>$<hash>`；宿主 `openssl passwd -apr1` 生成；`.gitignore` 忽略；compose 只读挂载到 `/etc/nginx/devportal.htpasswd` |
+| 4 | docker | `containers/services/nginx/devportal.htpasswd`（**新建**，不入库） | Basic Auth 凭证文件 | 单行 `remote:$apr1$<salt>$<hash>`；宿主 `openssl passwd -apr1` 生成；`.gitignore` 忽略；compose 只读挂载到 `/etc/nginx/devportal.htpasswd` |
 | 5 | docker | `compose/services.yml` | nginx 服务接线（环境变量 / 挂载 / 常驻策略） | nginx 块（142–170）：加 `restart: unless-stopped`（D1）；加 `environment` 3 键（`DOCKER_HOST_IP`、`NGINX_ENVSUBST_OUTPUT_DIR`、`NGINX_ENVSUBST_FILTER`）；加 2 个挂载（template 短语法 `:ro`；htpasswd 长语法 `read_only: true` + `bind.create_host_path: false`） |
 | 6 | docker | `.gitignore` | 忽略宿主生成的凭证 | 在 nginx 忽略段（22–24 行后）加一行 `/containers/services/nginx/devportal.htpasswd` |
 | 7 | docker | `containers/services/nginx/README.md` | 文档化 devportal 的使用与维护 | 新增「devportal（通配子域端口映射）」段：机制、挂载表补充、凭证生成/轮换命令、白名单改法、CF 面板步骤、本地验证命令、`restart` vs `reload` 注意点 |
@@ -172,21 +172,21 @@ server {
 
 ### 3.3 `devportal.htpasswd` 文件形态与生成接口
 
-- 形态：单行文本，`用户名:apr1 哈希`，例：`devuser:$apr1$AbCdEfGh$......................................`（apr1 哈希共 8 字符盐 + 22 字符摘要；`$` 必须原样保留）。
+- 形态：单行文本，`用户名:apr1 哈希`，例：`remote:$apr1$AbCdEfGh$......................................`（apr1 哈希共 8 字符盐 + 22 字符摘要；`$` 必须原样保留）。
 - 生成命令（宿主，仓根执行；`umask 077` 保证仅属主可读，运行容器 worker 用户 uid=`HOST_UID` 与宿主 uid 一致时可读）：
   ```bash
   umask 077
-  printf 'devuser:%s\n' "$(openssl passwd -apr1 '这里替换为你的强密码')" \
+  printf 'remote:%s\n' "$(openssl passwd -apr1 '这里替换为你的强密码')" \
     > containers/services/nginx/devportal.htpasswd
   ```
   若宿主没有 openssl，可用镜像内 openssl 兜底：
   ```bash
   umask 077
   HASH=$(docker run --rm --entrypoint openssl docker-nginx:1.28.0 passwd -apr1 '这里替换为你的强密码')
-  printf 'devuser:%s\n' "$HASH" > containers/services/nginx/devportal.htpasswd
+  printf 'remote:%s\n' "$HASH" > containers/services/nginx/devportal.htpasswd
   ```
 - 轮换（D2a）：重跑上述命令覆盖文件 → `docker compose restart nginx`；不需要重建镜像，不需要改 compose。
-- 默认用户名 `devuser`（decisions 归入假设）；认证 realm 固定 `devportal`。
+- 用户名 `remote`（设计期假设为 devuser，执行期用户拍板改定，见 tasks.md 附录 R2）；认证 realm 固定 `devportal`。
 
 ### 3.4 CF 侧数据形状（人工操作，非代码）
 
@@ -266,7 +266,7 @@ server {
   - 明文：nginx 支持但公网隧道下等同于裸密码文件，不可接受；
   - `htpasswd -B`（bcrypt）：依赖 apache2-utils 在宿主存在，跨机不保证；且镜像不内置；
   - 其它 `openssl passwd -6` 等：不是 nginx 文档点名的 auth_basic 哈希格式，存在兼容风险。
-- 反例：若把生成的哈希复制进双引号 `echo "devuser:$apr1$..."`（未加单引号/未转义），`$apr1` 会被 shell 展开成空，写出残行，所有请求 401；本蓝图统一用 `printf 'devuser:%s\n' "$(openssl passwd -apr1 ...)"`（命令替换结果不二次展开）。
+- 反例：若把生成的哈希复制进双引号 `echo "remote:$apr1$..."`（未加单引号/未转义），`$apr1` 会被 shell 展开成空，写出残行，所有请求 401；本蓝图统一用 `printf 'remote:%s\n' "$(openssl passwd -apr1 ...)"`（命令替换结果不二次展开）。
 - 证据：镜像内 `/usr/bin/openssl` 存在（实测）；设计期用 apr1 生成凭证在临时容器实测 200/401 正常。
 
 **DD10 · nginx 常驻 `restart: unless-stopped`（继承 D1，不重开）**
@@ -311,6 +311,8 @@ grep -n 'include /etc/nginx/conf-runtime/devportal\.conf;' containers/services/n
 git diff --check            # 无空白错误；git status 中新 template 应出现、devportal.htpasswd 不应出现
 ```
 
+> **执行期终形态（组 2 已执行，2026-12-18）**：七触达文件全部落位——Dockerfile:16 同 RUN 链追加（未新增镜像层）；nginx.conf:48 精确 include（插入后收尾 `}` 顺移至 49，断言区间相应为 14–49，意图满足）；template 与 ③ 3.1 逐字 diff 零差异（15672/6666 零命中）；compose 三键 + 两挂载落位（config 渲染 `NGINX_ENVSUBST_FILTER: ^DOCKER_HOST_IP$$`、`DOCKER_HOST_IP` 透传 `.env` 值成功）；`.gitignore:27` 精确忽略（`git check-ignore` 命中）；nginx README +65 行（`devportal` 计数 11）；仓根 README:15 凭证前置（15 行 < 16 行）。组级断言全绿：`docker compose config` exit 0、六项 grep 全 HIT、`git diff --check` 干净、htpasswd 不在 git 可见面。执行事件留痕（登记簿 `/tmp/spec-flow/add-devportal/progress.md`）：T2.1 首派死于 RATE_LIMIT 429 零落盘 → 三档回退① fallback（zai-coding-cn/glm-5.3-flash）重派完成；T2.2/T2.3 检查点①因登记簿 agent 占位停手一次（fail-closed 判定正确）→ lead 补绑后同实例续话完成。
+
 ### G2 Basic Auth 凭证准备
 
 **动作**
@@ -320,7 +322,7 @@ git diff --check            # 无空白错误；git status 中新 template 应�
 **断言**
 ```bash
 test -f containers/services/nginx/devportal.htpasswd
-grep -qE '^devuser:\$apr1\$' containers/services/nginx/devportal.htpasswd   # exit 0
+grep -qE '^remote:\$apr1\$' containers/services/nginx/devportal.htpasswd   # exit 0
 test "$(wc -l < containers/services/nginx/devportal.htpasswd)" -eq 1
 git check-ignore -v containers/services/nginx/devportal.htpasswd            # 命中本仓 .gitignore 新规则
 git status --short | grep -F 'devportal.htpasswd' && echo 'FAIL: 凭证进入了 git 可见面' || echo 'OK'
@@ -336,6 +338,11 @@ git status --short | grep -F 'devportal.htpasswd' && echo 'FAIL: 凭证进入了
      curl -s -o /dev/null -w "$h %{http_code}\n" -H "Host: $h" http://127.0.0.1/
    done > /tmp/php-vhost-before.txt
    ```
+   > **执行期终形态（组 1 已执行，2026-12-18）**：本节所有 `http://127.0.0.1/` curl 均为**宿主视角写法**——实际执行面在 dsh 容器（docker_backend bridge 网络）时须等价改走 `http://$DOCKER_HOST_IP/`（`.env:9`）并加 `curl --noproxy '*'`：直连 127.0.0.1 命中 dsh 自身 netns（000/exit 7）；且 dsh 有 `http_proxy=http://172.19.0.1:7897`（mihomo）、DOCKER_HOST_IP 不在 no_proxy，不带 `--noproxy` 会拿到代理远端回的假 502。断言 3/4/5 全部本地 curl 同此适配（规则 R1，全文见 tasks.md 附录）。基线已采集落盘（`/tmp/php-vhost-before.txt`，3 行，r2/lead/r3 三方一致）：`www.web.localhost 500`、`www.child.localhost 404`、`www.resource.localhost 404`；根因实测——`/develop` 路径在容器内不存在（宿主挂载点为 `/home/xuqinqin/develop`，child/resource 的 alias 目标落空 → 404，error.log 佐证 `/develop/data/index.html is not found`）；web 的 `location /` 无 root，`try_files $uri $uri/console` 回退触发内部重定向循环（error.log 佐证 `rewrite or internal redirection cycle while internally redirecting to "//console/console/..."` → 500）。nginx 以未改动形态启动（既有容器 up、无 `--build`）。
+
+   > **执行期终形态（组 4/G3a 已执行，2026-12-18）**：`docker compose up -d --build nginx` 重建成功——apt 层走既有代理 `172.19.0.1:7897` 约 80s 未卡（无需 Build with Proxy 显式对策），新镜像 `cb8a3d84ae45`、容器 Recreated→Started（Up）。六项断言全绿：`nginx -t` 通过、RestartPolicy=`unless-stopped`、渲染产物 `proxy_pass http://192.168.3.99:$devportal_port;`（IP 字面量注入且运行时变量原样）、`server_name *.xuqinqin.men;` / `proxy_http_version 1.1;` / `Upgrade` / `X-Forwarded-Proto` 四项 grep 全命中；`NGINX_ENVSUBST_FILTER=^DOCKER_HOST_IP$` 生效核证（仅 DOCKER_HOST_IP 被替换，`$devportal_connection_upgrade`/`$scheme`/`$host` 等全部保留）。lead 独立复跑确认。
+
+   > **执行期终形态（组 5/G3b 已执行，2026-12-18）**：矩阵九项全绿（子代理回执 + lead 独立复跑双证）——无凭证 401、错凭证 401、正确凭证 200 且 body `fixture uri=/ host=8091.xuqinqin.men proto=http`、`X-Forwarded-Proto: https` 透传（body `proto=https`）、9999/garbage/3306 三 Host 均 404（先于认证、无 401）、路径与查询串不改写（`fixture uri=/a/b?x=1`）、PHP vhost 回归 diff 为空（500/404/404 与基线一致）、fixture 与诊断容器清理零残留；断言 7（502 链路排除）未触发（正向 200）。**R3 修正（夹具命令适配，lead 裁决追认）**：设计期夹具命令基于旧镜像实测；组 4 重建后 `docker-nginx:1.28.0` 烘焙了含精确 include 的 nginx.conf，裸 `docker run` 无 envsubst 机制 → nginx emerg 容器即死；夹具命令前置 `: > /etc/nginx/conf-runtime/devportal.conf`（空 include 合法）后一切按设计工作——规则全文与依据见 tasks.md 附录 R3。curl 全部经 R1 适配（`$DOCKER_HOST_IP` + `--noproxy '*'`）执行。
 2. 重建并启动 nginx（镜像旧，必须 `--build`）：
    ```bash
    docker compose up -d --build nginx
@@ -361,16 +368,16 @@ docker exec nginx grep -F 'proxy_set_header Upgrade $http_upgrade;' /etc/nginx/c
 docker exec nginx grep -F 'proxy_set_header X-Forwarded-Proto $devportal_proto;' /etc/nginx/conf-runtime/devportal.conf
 # 3) 认证与白名单矩阵（把 <密码> 换成实际密码）
 curl -s -o /dev/null -w '%{http_code}\n' -H 'Host: 8091.xuqinqin.men' http://127.0.0.1/                               # 401
-curl -s -o /dev/null -w '%{http_code}\n' -u devuser:wrongpass -H 'Host: 8091.xuqinqin.men' http://127.0.0.1/          # 401
-curl -s -w '\n%{http_code}\n' -u 'devuser:<密码>' -H 'Host: 8091.xuqinqin.men' http://127.0.0.1/                       # body fixture uri=/ host=8091.xuqinqin.men proto=http + 200
-curl -s -u 'devuser:<密码>' -H 'Host: 8091.xuqinqin.men' -H 'X-Forwarded-Proto: https' http://127.0.0.1/ | grep -F 'proto=https'
+curl -s -o /dev/null -w '%{http_code}\n' -u remote:wrongpass -H 'Host: 8091.xuqinqin.men' http://127.0.0.1/          # 401
+curl -s -w '\n%{http_code}\n' -u 'remote:<密码>' -H 'Host: 8091.xuqinqin.men' http://127.0.0.1/                       # body fixture uri=/ host=8091.xuqinqin.men proto=http + 200
+curl -s -u 'remote:<密码>' -H 'Host: 8091.xuqinqin.men' -H 'X-Forwarded-Proto: https' http://127.0.0.1/ | grep -F 'proto=https'
 for h in 9999.xuqinqin.men garbage.xuqinqin.men 3306.xuqinqin.men; do
   curl -s -o /dev/null -w "$h %{http_code}\n" -H "Host: $h" http://127.0.0.1/                                          # 三行均 404（无认证也不弹 401）
 done
 # 若正向 502：先排除容器→宿主链路（与既有 devProxy 同一条）
 docker exec nginx curl -s -o /dev/null -w '%{http_code}\n' "http://${IP}:8091/"                                        # 期望 200
 # 4) 路径与查询串不改写（fixture 回显 $request_uri）
-curl -s -u 'devuser:<密码>' -H 'Host: 8091.xuqinqin.men' 'http://127.0.0.1/a/b?x=1' | grep -F 'fixture uri=/a/b?x=1'
+curl -s -u 'remote:<密码>' -H 'Host: 8091.xuqinqin.men' 'http://127.0.0.1/a/b?x=1' | grep -F 'fixture uri=/a/b?x=1'
 # 5) PHP vhost 回归（与基线 diff 为空）
 for h in www.web.localhost www.child.localhost www.resource.localhost; do
   curl -s -o /dev/null -w "$h %{http_code}\n" -H "Host: $h" http://127.0.0.1/
@@ -385,13 +392,15 @@ docker rm -f devportal-fixture
 **动作（用户手动，CF Zero Trust 面板）**
 1. Networks → Tunnels → 隧道 `76778e82` → Public Hostname → Add：Subdomain `*` + Domain `xuqinqin.men` → Service `http://localhost:80`；Path 留空；不创建 Access application。
 2. 确认既有精确规则（company-dsh / company-dbx / company-arch-ssh）仍在且未被修改；确认 `*.xuqinqin.men` 的 CNAME → `<tunnel-id>.cfargotunnel.com`（橙色云）存在（不存在则补建，CF 可能自动建）。
+
+> **执行期终形态（组 6/G4 已执行，2026-12-18）**：用户在 CF 面板保存通配 Public Hostname（Subdomain `*` + Domain `xuqinqin.men` → Service `http://localhost:80`，Path 留空、未套 Access）；lead 外部断言全过——`https://8091.xuqinqin.men/` = 401（通配 DNS+隧道+nginx+Basic Auth 全链路通）、`https://9999.xuqinqin.men/` = 404（白名单外先于认证）、company-dsh=200 / company-dbx=302 / company-arch-ssh=302 与改动前基线一致、证书 SAN 含 `DNS:*.xuqinqin.men` 与 `DNS:xuqinqin.men`、8091 DNS 解析非空（dsh 侧经 mihomo fake-IP，端到端请求已实证穿透 CF 边缘）。改动前基线记录：company-dsh=200 / company-dbx=302 / company-arch-ssh=302 / 8091=000 / 9999=000。
 3. 确认 nginx 容器已常驻运行（G3 已 `up -d`，D1）。
 
 **断言（在外部网络/手机 4G 执行；`<密码>` 为实际密码）**
 ```bash
 dig +short 8091.xuqinqin.men | head -1                               # 非空（返回 Cloudflare 代理 IP）
 curl -sI https://8091.xuqinqin.men/ | head -1                        # HTTP/2 401（路由与 Basic Auth 到达）
-curl -sI -u 'devuser:<密码>' https://8091.xuqinqin.men/ | head -1     # 200（或应用自身首屏状态码，非 401/502/404）
+curl -sI -u 'remote:<密码>' https://8091.xuqinqin.men/ | head -1     # 200（或应用自身首屏状态码，非 401/502/404）
 curl -sI https://9999.xuqinqin.men/ | head -1                        # 404
 curl -sI https://company-dsh.xuqinqin.men/ | head -1                 # 与改动前基线一致（精确规则未被通配影响）
 echo | openssl s_client -servername 8091.xuqinqin.men -connect 8091.xuqinqin.men:443 2>/dev/null \
@@ -401,7 +410,7 @@ echo | openssl s_client -servername 8091.xuqinqin.men -connect 8091.xuqinqin.men
 ### G5 远程验收回归
 
 **动作与断言（手机 4G / 外部网络浏览器）**
-1. `https://8091.xuqinqin.men/`：弹出 Basic Auth（realm `devportal`）→ 输入 `devuser` + 密码 → OPC console dev 页面打开。
+1. `https://8091.xuqinqin.men/`：弹出 Basic Auth（realm `devportal`）→ 输入 `remote` + 密码 → OPC console dev 页面打开。
    - 断言：DevTools → Application → Cookies 存在该 origin（`8091.xuqinqin.men`）的 HttpOnly 会话 Cookie；Network 中 `/api/...` 请求与页面同源（`https://8091.xuqinqin.men/api/...`）且状态成功。
    - HMR 断言：改一处源码保存 → DevTools Network → WS 存在 `wss://8091.xuqinqin.men/...` 连接，状态 101，且无需刷新页面即出现 HMR 更新（若 WS 101 失败或 403，记入待决问题 Q1 排查应用侧 Host 校验）。
 2. `https://8081.xuqinqin.men/`：同流程（Basic Auth → 登录 → 一条业务数据流）。
@@ -409,6 +418,8 @@ echo | openssl s_client -servername 8091.xuqinqin.men -connect 8091.xuqinqin.men
 4. 回归：`company-dsh.xuqinqin.men`（PIN 流程 + dsh GUI 流式响应）、`company-dbx.xuqinqin.men`、`company-arch-ssh` 行为均与改动前一致（与 G4 记录的状态/页面比对）。
 5. 凭证轮换冒烟（可选但推荐）：重跑 ③ 3.3 生成新密码 → `docker compose restart nginx` → 旧密码 401、新密码 200。
 6. 常驻复验：`docker restart nginx` → 等待 2s 后 `curl -sI https://8091.xuqinqin.men/ | head -1` 重新得到 401/200（envsubst 随启动重跑、配置未被旧状态污染）。
+
+**执行期终形态（2026-12-18 组 7 收口）**：7.1 用户真机回执通过（8091 Basic Auth `remote` → 登录 → 数据流；DevTools cookie/同源 `/api`/HMR WS 项由用户验收，未报失败项）。7.2 改判 N/A（R4：用户确认生产形态也是前后端分开部署；等效证据：公网 8081 无凭证 401 / 带 `remote` 凭证 `/ping` 200）。7.3 lead 实测：9999/garbage/3306 均 404 且无 `WWW-Authenticate`；company-dsh=200（title `DSH Pocket · 访问验证`）、company-dbx=302、company-arch-ssh=302 与基线一致；凭证轮换冒烟旧 401/新 200 且恢复后原密码 200/临时密码 401（htpasswd 保持 1 行、600、被 `.gitignore` 忽略）；`docker restart nginx` 后 2s 无凭证 401/带凭证 200。
 
 ## ⑥ 设计假设与未决项
 
@@ -418,7 +429,7 @@ echo | openssl s_client -servername 8091.xuqinqin.men -connect 8091.xuqinqin.men
 - A3 待验证的 dev server 绑定 `0.0.0.0`，且其宿主发布端口等于子域首标签（`8091 → 8091`）；console/portal 的 `HOST=0.0.0.0` 由 explore 假设清单沿用。
 - A4 `NGINX_VERSION=1.28.0` 的 envsubst 机制（`/usr/bin/envsubst`、`/docker-entrypoint.d/20-envsubst-on-templates.sh`）保持可用；若未来升级基础镜像，需复验脚本默认目录/环境变量名不变。
 - A5 本地现有 `docker-nginx:1.28.0` 为旧构建（镜像内配置与仓内 `nginx.conf` 不一致），实现必须带 `--build`（G3 已列）。
-- A6 默认用户名 `devuser`（decisions 归入假设），密码由用户自定且仅存于宿主 gitignore 文件。
+- A6 默认用户名 `remote`（decisions 归入假设），密码由用户自定且仅存于宿主 gitignore 文件。
 - A7 CF Universal SSL 覆盖 `*.xuqinqin.men`、通配 public hostname 可用、`*` CNAME 存在或可自动创建（G4 实测确认）。
 - A8 cloudflared 为 host 网络（`compose/tools.yml:256-257`），`http://localhost:80` 命中宿主发布 nginx 80；CF 精确 ingress 优先于通配（G4/G5 验证）。
 - A9 既有 PHP vhost 的 `server_name` 精确（`site-enabled/*.conf:5`），与 `*.xuqinqin.men` 不冲突；`site-enabled/` 本机不入库（`.gitignore:22`），本变更不触碰。

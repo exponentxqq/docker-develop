@@ -1,0 +1,46 @@
+# devportal：*.xuqinqin.men 一级标签=宿主发布端口（白名单内）→ 代理到宿主 DOCKER_HOST_IP:端口
+# envsubst 模板：NGINX_ENVSUBST_FILTER 限定只替换 DOCKER_HOST_IP 占位；其余 $ 为 nginx 运行时变量
+map $host $devportal_port {
+    default "";
+    ~^(808\d|809\d|4224|9119)\.xuqinqin\.men$ $1;
+}
+
+map $http_upgrade $devportal_connection_upgrade {
+    default upgrade;
+    ""      close;
+}
+
+map $http_x_forwarded_proto $devportal_proto {
+    default $http_x_forwarded_proto;
+    ""      $scheme;
+}
+
+server {
+    listen 80;
+    server_name *.xuqinqin.men;
+
+    # 未命中白名单：server 级 rewrite 阶段直接 404（早于 auth_basic，不弹认证框）
+    if ($devportal_port = "") {
+        return 404;
+    }
+
+    auth_basic "devportal";
+    auth_basic_user_file /etc/nginx/devportal.htpasswd;
+
+    location / {
+        proxy_pass http://${DOCKER_HOST_IP}:$devportal_port;
+        proxy_http_version 1.1;
+
+        proxy_set_header Host $host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $devportal_connection_upgrade;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $devportal_proto;
+        proxy_set_header Authorization "";
+
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+}

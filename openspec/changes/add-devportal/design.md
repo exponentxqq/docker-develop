@@ -44,6 +44,7 @@
 - **DD11 生效方式**：改模板/换凭证须 `docker compose restart nginx`（entrypoint 只在启动期跑 envsubst；`nginx -s reload` 不重渲染——README 划清两者）。
 - **A1 修正（Authorization 置空）**：location 内 `proxy_set_header Authorization "";`——防代理层凭证透传上游（实测 base64 凭证会出现在上游 Authorization 头）；由此自带 Basic/Bearer 认证的上游不适用 devportal（边界写入 README 与 spec）。
 - **A3 修正（fail-closed include）**：`nginx.conf` 用精确 `include /etc/nginx/conf-runtime/devportal.conf;`（非通配 `*.conf`）——模板未渲染时 `nginx -t` 失败拒绝启动，杜绝通配 include 的静默落缺省 vhost 无认证放行。
+- 执行环境：直用主工作区。布局：/home/xuqinqin/develop/docker @ master（单仓：根仓即代码仓，落档提交 20e5c41a 已在 master）；装配：无需装配（纯配置变更，docker compose 运行环境即验证环境）；创建于 2026-12-18（衔接段用户拍板：隔离判据零命中——工作区干净、master 主分支、无并行 worktree，且容器与宿主端口无法被 worktree 隔离）
 
 ## 触达面清单（①，全部 docker 根仓）
 
@@ -87,7 +88,7 @@
 - **G2 凭证准备**：宿主生成 htpasswd；断言：文件存在、`^devuser:\$apr1\$` 匹配、`git check-ignore` 命中、无同名目录残留。
 - **G3 重建与本地预验**：采 PHP vhost 基线 → `up -d --build nginx` → node netns 起 fixture → 矩阵断言（nginx -t、restart 策略、渲染产物 grep 六项、401×2/200/proto= https/404×3、路径与查询串透传、PHP vhost diff 为空、清理 fixture）。
 - **G4 宿主 CF 人工**：面板加通配规则 + 确认 CNAME；外部断言：dig 非空、`https://8091` 401/200、9999 404、company-dsh 基线一致、证书 SAN。
-- **G5 远程验收回归**：手机 4G 过 8091（登录+数据流+HMR WS 101）与 8081（console-app 单域）、反例 404×3、三公网入口回归、凭证轮换冒烟、常驻复验。
+- **G5 远程验收回归**：手机 4G 过 8091（登录+数据流+HMR WS 101）与 8081（console-app 单域）、反例 404×3、三公网入口回归、凭证轮换冒烟、常驻复验。（执行期注：8081 console-app 单域验收改判 N/A——用户确认生产形态也是前后端分开部署，见 tasks.md 附录 R4；7.1 用户 2026-12-18 回执通过，7.3 反例/回归/轮换/常驻复验 lead 实测全过，终态见 code-design G5）
 
 ## Risks / Trade-offs
 

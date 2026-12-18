@@ -13,7 +13,7 @@ ARG PHP_FPM_PORT
 RUN if [ ${LINK_FPM} = true ]; then \
       echo "upstream php-upstream { server fpm:${PHP_FPM_PORT}; }" > /etc/nginx/conf.d/upstream.conf; \
     fi && \
-    mkdir /nginx && mkdir /nginx/log
+    mkdir /nginx && mkdir /nginx/log && mkdir -p /etc/nginx/templates /etc/nginx/conf-runtime
 
 ARG HOST_UID HOST_GID
 RUN groupadd -g ${HOST_GID} docker && \

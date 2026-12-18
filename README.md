@@ -12,6 +12,7 @@ vim .env  # 修改 HOST_PROJECT_PATH、DOCKER_HOST_IP 等
 # 2. 构建并启动服务
 cd ~/develop/docker
 docker compose up -d mysql          # 单个服务
+# 注：启动 nginx（devportal 站点）前需先生成 Basic Auth 凭证文件 containers/services/nginx/devportal.htpasswd，生成命令与详情见 containers/services/nginx/README.md 的 devportal 段
 docker compose up -d mysql nginx    # 多个服务
 
 # 3. 进入容器执行命令
