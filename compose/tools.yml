@@ -218,10 +218,8 @@ services:
       # 无 X 环境时其余纯终端游戏不受影响；值固化在 .env 的 DISPLAY（compose 从任意
       # 环境解析结果一致，否则从无 DISPLAY 的 shell 重建时会静默变空）
       - DISPLAY=${DISPLAY:-}
-      # X 鉴权：X server 默认校验 MIT-MAGIC-COOKIE，只挂 socket 会报
-      # "Authorization required, but no authorization protocol specified"；
-      # 挂宿主 cookie 文件并经 XAUTHORITY 指认（cookie 条目按 display 号匹配）
-      - XAUTHORITY=/home/docker/.Xauthority
+      # X 鉴权: Xwayland (Hyprland 的 X 兼容层) 无 -auth 不校验 cookie, 仅挂 socket 即连;
+      # i3/X 会话时代的 ~/.Xauthority cookie 挂载已随之退役 (2026-12-17 迁移 Hyprland 时清理)
     volumes:
       # 存档/高分榜持久化（NetHack/crawl/bsdgames 均写 /var/games）：
       # named volume 首次创建自动播种镜像内容（同 volta-cache 语义），容器重建不丢存档
@@ -229,8 +227,6 @@ services:
       - /data/tmp:/tmp
       # dwarf-fortress（SDL 版）经宿主 X socket 出窗口
       - /tmp/.X11-unix:/tmp/.X11-unix
-      # X cookie（与 X11 socket 配套，见上方 XAUTHORITY 注释）
-      - ${HOST_HOME}/.Xauthority:/home/docker/.Xauthority:ro
       # DF 用户数据持久化：Debian wrapper 把可写目录映射进 XDG 目录
       # （存档 ~/.local/share/dwarf-fortress/run/data/save、配置 ~/.config/dwarf-fortress/data/init/init.txt），
       # 卷所有权由镜像预创建目录播种（见 Dockerfile），容器重建不丢要塞存档

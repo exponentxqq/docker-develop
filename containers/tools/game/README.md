@@ -65,7 +65,6 @@
 | named volume `game-data` | `/var/games` | 存档与高分榜（NetHack/crawl/bsdgames 均写此目录）；首次创建自动播种镜像内容，容器重建不丢存档 |
 | named volume `game-df-data` | `~/.local/share/dwarf-fortress` | DF 存档（Debian wrapper 把 `data/save` 映射进 XDG data 目录下的 `run/`）；目录在镜像预创建为 `docker` 用户所有（named volume 播种所有权） |
 | named volume `game-df-config` | `~/.config/dwarf-fortress` | DF 配置（`data/init/init.txt`，改 PRINT_MODE/GFX 设置在这里） |
-| 宿主 `~/.Xauthority` | `/home/docker/.Xauthority`（:ro） | X11 MIT-MAGIC-COOKIE，经 `XAUTHORITY` env 指认；与 X11 socket 挂载配套 |
 | 宿主 `/data/tmp` | `/tmp` | 仓库统一共享临时目录 |
 
 ## 使用方式
@@ -116,10 +115,10 @@ docker compose build \
 - `LANG=C.UTF-8` 保证 crawl 等游戏的 unicode 边框正常渲染。
 - 容器按需启动（无 restart 策略），`run.sh` 首次调用时自动 `docker compose up -d`。
 - dwarf-fortress 与 bsdgames-nonfree 来自 multiverse 组件（ubuntu 镜像 sources 默认启用）。
-- dwarf-fortress 为 SDL 图形版：需要宿主 X 环境。完整链路 = X11 socket 挂载 + `DISPLAY`
-  （固化在 `.env`，从任意 shell 重建容器结果一致）+ `~/.Xauthority` cookie 挂载与
-  `XAUTHORITY` env —— 只挂 socket 不挂 cookie 会报
-  `Authorization required, but no authorization protocol specified` 后 abort。
+- dwarf-fortress 为 SDL 图形版：需要宿主 X 环境。链路 = X11 socket 挂载 + `DISPLAY`
+  （固化在 `.env`，从任意 shell 重建容器结果一致）。Xwayland（Hyprland 会话的 X 兼容层）
+  无 cookie 校验，仅挂 socket 即可直连——i3/X 会话时代的 `~/.Xauthority` cookie 挂载
+  与 `XAUTHORITY` env 已随之退役（迁移 Hyprland 时清理，见 `.env` 注释）。
   容器内无声卡，启动时的 ALSA 告警无害（SDL 自动哑音回退）。
   X 环境不在时的替代：把 `~/.config/dwarf-fortress/data/init/init.txt` 的
   `PRINT_MODE` 改为 `TEXT` 可让 SDL 版 DF 跑成纯终端界面（ncurses）。
