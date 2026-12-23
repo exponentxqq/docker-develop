@@ -74,8 +74,8 @@ services:
     ports:
       - "${REDIS_PORT}:6379"
     volumes:
-      - ../containers/services/redis/log/redis.log:/var/log/redis/redis-server.log
-      - ${REDIS_HOST_DATA_PATH}:${REDIS_CONTAINER_DATA_PATH}
+      - ${REDIS_HOST_DATA_PATH}/redis.log:/var/log/redis/redis-server.log
+      - ${REDIS_HOST_DATA_PATH}/store:${REDIS_CONTAINER_DATA_PATH}
       - ../containers/services/redis/redis.conf:/usr/local/etc/redis/redis.conf
       - /data/tmp:/tmp
     logging:
