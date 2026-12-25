@@ -29,7 +29,10 @@ services:
       - ../containers/languages/fpm/conf.d:/usr/local/etc/php.conf
       - ../containers/languages/fpm/php.ini:/usr/local/etc/php/php.ini
       - ${HOST_PROJECT_PATH}:${HOST_PROJECT_PATH}
-      - ../cache/composer-cache:/home/docker/.composer
+      # composer HOME 与缓存统一到宿主家目录（容器内走默认路径
+      # ~/.composer 与 ~/.cache/composer，auth.json 落宿主统一管理）
+      - ${HOST_HOME}/.composer:/home/docker/.composer
+      - ${HOST_HOME}/.cache/composer:/home/docker/.cache/composer
       - ../common/.zshrc:/home/docker/.zshrc
       - ../common/.vimrc:/home/docker/.vimrc
       - /var/run/docker.sock:/var/run/docker.sock
@@ -70,6 +73,8 @@ services:
       - /dev/shm:/dev/shm
       - ${HOST_HOME}:${HOST_HOME}
       - volta-cache:/home/docker/.volta
+      # npm/yarn 缓存统一到宿主家目录（容器内走默认路径
+      # ~/.npm 与 ~/.cache/yarn）
       - ${HOST_HOME}/.npm:/home/docker/.npm
       - ${HOST_HOME}/.cache/yarn:/home/docker/.cache/yarn
       - /data/tmp:/tmp
@@ -141,7 +146,9 @@ services:
     mem_limit: ${GO_MEM_LIMIT:-4g}
     volumes:
       - ${HOST_HOME}:${HOST_HOME}
-      - ${HOST_HOME}/go:/home/docker/go
+      # GOPATH（/home/docker/go，含 GOMODCACHE pkg/mod 与 go install bin）与
+      # GOCACHE（/home/docker/.cache/go-build）统一到宿主 ~/.go 与 ~/.cache/go-build
+      - ${HOST_HOME}/.go:/home/docker/go
       - ${HOST_HOME}/.cache/go-build:/home/docker/.cache/go-build
       - /data/tmp:/tmp
     tty: true
@@ -173,8 +180,11 @@ services:
       - ../containers/languages/python/aws:/home/docker/.aws
       - ${DATA_PATH}:/data
       - conda-envs:/home/docker/.conda/envs
-      - ../cache/conda-pkgs:/home/docker/.conda/pkgs
-      - ../cache/uv-cache:/home/docker/.cache/uv
+      # 包管理缓存统一到宿主家目录（容器内走默认路径;宿主 uv/pip 与容器
+      # 复用同一份缓存；conda pkgs 落家目录统一管理，不再走仓库 cache/）
+      - ${HOST_HOME}/.conda/pkgs:/home/docker/.conda/pkgs
+      - ${HOST_HOME}/.cache/uv:/home/docker/.cache/uv
+      - ${HOST_HOME}/.cache/pip:/home/docker/.cache/pip
       - /data/tmp:/tmp
     ports:
       - "5000:5000"
@@ -205,7 +215,9 @@ services:
     user: ${HOST_UID}:${HOST_GID}
     volumes:
       - ${HOST_PROJECT_PATH}:${HOST_PROJECT_PATH}
-      - ../cache/cargo-cache:/home/docker/.cargo
+      # CARGO_HOME（/home/docker/.cargo：registry 缓存跨 rustc 版本共享、内容寻址；
+      # cargo install 产物落其 bin）统一到宿主 ~/.cargo
+      - ${HOST_HOME}/.cargo:/home/docker/.cargo
       - /usr/local/rustup:/usr/local/rustup
       - ../common/.zshrc:/home/docker/.zshrc
       - ../common/.vimrc:/home/docker/.vimrc

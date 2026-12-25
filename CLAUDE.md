@@ -40,9 +40,33 @@ compose/tools.yml           → kubectl, dbx, hermes, dsh, game, cloudflared
 - `containers/languages/` — fpm, node, java, go, python, rust, ruby
 - `containers/tools/` — kubectl, dbx, hermes, dsh, game
 
-All paths in sub-files are relative to the **including file** (`docker-compose.yml`), not the sub-file itself. Paths use `../` prefix to reach the repo root (e.g., `context: ../containers/languages/node`, `../cache/pnpm-cache`).
+All paths in sub-files are relative to the **including file** (`docker-compose.yml`), not the sub-file itself. Paths use `../` prefix to reach the repo root (e.g., `context: ../containers/languages/node`).
 
 **Shared temporary directory**: every container mounts the host `/data/tmp` as its `/tmp` (`/data/tmp:/tmp`), so `/tmp/foo` inside any container is the same file as `/data/tmp/foo` on the host — the scratch space for container↔container and container↔host temp-file exchange. The host `/tmp` itself stays a tmpfs and is NOT shared with containers. Permissions follow the host `/data/tmp` (1777, sticky; 3-day aging cleanup via host `/etc/tmpfiles.d/docker-tmp.conf`). The node container's X11 socket gets a separate mount (`/tmp/.X11-unix:/tmp/.X11-unix`).
+
+## 包管理缓存统一
+
+各语言容器包管理工具的缓存统一 bind 到宿主家目录的标准位置：容器内走各工具**默认路径**（无 env 注入），宿主与容器复用同一份缓存，容器重建不丢。唯一例外是 pnpm store——identity 挂载（容器内路径与宿主相同）保证 node_modules 符号链接在各容器内均可解析。
+
+| 容器 | 工具 | 宿主路径（bind source） | 容器路径（默认） |
+| --- | --- | --- | --- |
+| node / dsh | pnpm store | `${HOST_HOME}/.local/share/pnpm/store`（identity；node 走 env、dsh 走 `~/.config/pnpm/rc`） | 同路径 |
+| node / dsh | npm | `${HOST_HOME}/.npm` | `/home/docker/.npm` |
+| node | yarn | `${HOST_HOME}/.cache/yarn` | `/home/docker/.cache/yarn` |
+| go | GOPATH / GOMODCACHE | `${HOST_HOME}/.go` | `/home/docker/go` |
+| go | GOCACHE | `${HOST_HOME}/.cache/go-build` | `/home/docker/.cache/go-build` |
+| java | gradle | `${HOST_HOME}/.gradle` | `/home/docker/.gradle` |
+| java | maven | `${HOST_HOME}/.m2` | `/home/docker/.m2` |
+| rust | cargo | `${HOST_HOME}/.cargo` | `/home/docker/.cargo` |
+| python | uv / pip | `${HOST_HOME}/.cache/{uv,pip}` | `/home/docker/.cache/{uv,pip}` |
+| python | conda pkgs | `${HOST_HOME}/.conda/pkgs` | `/home/docker/.conda/pkgs` |
+| fpm | composer | `${HOST_HOME}/.composer`、`${HOST_HOME}/.cache/composer` | `/home/docker/.composer`、`/home/docker/.cache/composer` |
+
+注意：
+
+- bind source 必须预先存在且属主对齐 `HOST_UID`/`HOST_GID`——docker 对缺失目录以 root 自动创建，容器用户随后无权写（曾出现于 `~/.cache/yarn`）。新缓存目录先在宿主侧预创建再 up。
+- volta（node）、conda envs（python）、ruby gems 用 named volume：首挂自动播种镜像内容，改 bind 会丢预装工具，勿动。
+- 2026-12-23 清理历史遗留死缓存（成因：统一前容器内 bind mount 根下 pnpm 就近建店）：`~/.pnpm-store`、`~/develop/.pnpm-store`、dotfiles `dsh/profiles/.pnpm-store`、`~/.cache/pnpm`（pnpm≤11 metadata）及仓库 `cache/` 全部子目录。仓库 `cache/` 目录已废弃（空壳保留在 .gitignore）。
 
 ## Environment Variables
 

@@ -40,3 +40,12 @@ RUN set -eux; \
 
 ARG OCR_VERSION=1.12.4
 RUN volta install @alibaba-group/open-code-review@${OCR_VERSION}
+
+# ~/.cache 预建为 docker 属主（同 dsh 镜像先例）：bind mount 目标的父目录缺失时
+# docker 以 root 自动创建，容器用户随后无权写——corepack（pnpm 12 检测到项目
+# packageManager 字段时的自安装下载）与 pnpm≤11 的 metadata mirror 都写 ~/.cache，
+# root 属主曾令裸调 pnpm（绕过 bin/pnpm 包装的 COREPACK_HOME 对策）持续失败。
+# 置于文件末尾以保留前序层缓存（volta 全家桶层不受本行影响）。
+USER root
+RUN install -d -o docker -g docker /home/docker/.cache
+USER docker

@@ -57,7 +57,7 @@ store-dir=/home/xuqinqin/.local/share/pnpm/store
 > 挂载保留给旧版 pnpm（项目 volta pin ≤10）与 npm/yarn 使用。各主版本 pnpm 使用各自
 > 版本化的 store 子目录（`v10`/`v11`），共存不冲突，仅多占磁盘。
 
-支持的包管理器：pnpm（推荐）、npm、yarn。缓存目录通过挂载持久化，跨容器重建保留。
+支持的包管理器：pnpm（推荐）、npm、yarn。缓存目录统一 bind 到宿主家目录（pnpm store 除外——identity 挂载 + `PNPM_CONFIG_STORE_DIR`），宿主与容器复用同一份缓存，容器重建不丢。
 
 ## 端口
 
@@ -72,8 +72,8 @@ store-dir=/home/xuqinqin/.local/share/pnpm/store
 | `${HOST_HOME}`               | `${HOST_HOME}`                         | 宿主家目录（identity）：项目代码、pnpm store、LSP 文件 URI |
 | `node/npmrc`                 | `/home/docker/.npmrc`                  | npm/pnpm 配置               |
 | `volta-cache` (named volume) | `/home/docker/.volta`                  | Volta 和 Node.js 版本持久化 |
-| `cache/npm-cache`            | `/home/docker/.npm`                    | npm cache                   |
-| `cache/yarn-cache`           | `/home/docker/.cache/yarn`             | Yarn cache                  |
+| `${HOST_HOME}/.npm`          | `/home/docker/.npm`                    | npm cache（与宿主统一）     |
+| `${HOST_HOME}/.cache/yarn`   | `/home/docker/.cache/yarn`             | Yarn cache（与宿主统一）    |
 | `/tmp`                       | `/tmp`                                 | 共享临时目录（含 X11 转发 socket） |
 | `/dev/shm`                   | `/dev/shm`                             | 共享内存                    |
 

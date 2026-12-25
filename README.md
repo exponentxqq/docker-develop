@@ -34,7 +34,7 @@ docker/
 │   ├── languages.yml            # 语言运行时
 │   └── tools.yml                # 辅助工具
 ├── bin/                         # 宿主机快捷命令
-├── cache/                       # 包管理器缓存目录
+├── cache/                       # 历史缓存目录（已废弃清空；包管理缓存统一 bind 到宿主家目录）
 ├── common/                      # 共享配置（.zshrc, .vimrc）
 ├── .env                         # 环境变量（需自行创建）
 ├── .env-example                 # 环境变量模板
