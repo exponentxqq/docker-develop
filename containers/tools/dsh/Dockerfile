@@ -14,63 +14,13 @@ RUN sed -i 's|deb\.debian\.org|mirrors.tuna.tsinghua.edu.cn|g' /etc/apt/sources.
   chromium chromium-sandbox fonts-noto-cjk \
   && rm -rf /var/lib/apt/lists/*
 
-# docker CLI + buildx/compose 插件（静态二进制，pin 版本与宿主对齐；dsh 会话经 socket 操作宿主 daemon）
-# buildx：会话内 docker compose build 走 BuildKit（无插件时 compose 回退内嵌 classic builder，
-# 不支持 COPY --chmod 等 BuildKit 语法）；默认 builder 为 docker driver，复用宿主 daemon 内建
-# BuildKit，与宿主构建共享层缓存。docker buildx version 兼作装完自校验（失败破层缓存重试）。
-# 三件均构建期网络获取（不依赖 build context 预下载，干净 checkout 即可复现）：
-#   - docker CLI tgz：RUN 沙箱走国内镜像（清华 docker-ce，与 apt 层同源直连；官方
-#     download.docker.com 在 TUN 网关下 daemon 侧 ADD 实测 28 分钟零进展，RUN 沙箱
-#     直连国外 CDN 亦被 504/RST，均不可用）
-#   - compose/buildx：RUN 沙箱分片并发直连官方 release（github 302 至 release-assets
-#     签名 URL，-L 跟随）。TUN/Rule 下该链路交 mihomo 节点，单流仅 ~150-200KB/s
-#     （与 daemon 侧 ADD 同速，118MB 需 10 分钟级）；16 路分片叠加出口带宽后约
-#     1 分钟拉完。RUN --network=host 可走宿主 loopback 代理绕开单流限制，但 docker
-#     driver 的 BuildKit 不授权 network.host entitlement；若直连再被阻断（早前 TUN
-#     状态下 504/RST），可临时改回 ADD 慢路径（git 历史）或 dl() 内 -x 挂代理/
-#     gh-proxy.com 中继——sha256 字面量校验兜底中继内容完整性
-# sha256 以字面量 pin 内容哈希：compose 有官方 release 附件核对一致（40343e21…），
-# docker/buildx 官方无 checksum 附件（404），值取首次官方源下载时的本地计算结果
-# ——与 gh 层 --checksum 的 pin 模型一致，防供应链漂移。
-ARG DOCKER_CLI_VERSION=29.9.0
-ARG DOCKER_COMPOSE_VERSION=v5.6.0
-ARG DOCKER_BUILDX_VERSION=v0.38.0
-# docker CLI 静态包镜像源（官方 https://download.docker.com 的国内镜像站；--build-arg 可覆盖）
-ARG DOCKER_STATIC_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/docker-ce
-RUN mkdir -p /tmp/docker-dist && \
-    curl -fSL --retry 3 --connect-timeout 15 \
-      ${DOCKER_STATIC_MIRROR}/linux/static/stable/x86_64/docker-${DOCKER_CLI_VERSION}.tgz \
-      -o /tmp/docker-dist/docker-${DOCKER_CLI_VERSION}.tgz && \
-    echo "33e1ab8b63d14bca449f7a3d30d7f6aa669daa544e60a86b17fec87f61afe2b4  /tmp/docker-dist/docker-${DOCKER_CLI_VERSION}.tgz" | sha256sum -c - && \
-    tar -xz -f /tmp/docker-dist/docker-${DOCKER_CLI_VERSION}.tgz -C /usr/local/bin --strip-components=1 docker/docker && \
-    rm -f /tmp/docker-dist/docker-${DOCKER_CLI_VERSION}.tgz && \
-    docker --version
-# dl：16 路分片并发下载（github release 302 至 release-assets 签名 URL，-L 跟随；
-# 分片缺失/断流由末尾 sha256 字面量校验兜底——失败即破层缓存，下次构建自动重试）
-RUN set -eu; \
-    dl() { url="$1"; out="$2"; size="$(curl -sIL --connect-timeout 15 "$url" | tr -d '\r' | awk 'tolower($1)=="content-length:"{s=$2} END{print s}')"; \
-      if [ -z "$size" ] || [ "$size" -le 0 ]; then echo "no content-length: $url" >&2; return 1; fi; \
-      n=16; chunk=$(((size + n - 1) / n)); i=0; \
-      while [ $i -lt $n ]; do start=$((i * chunk)); end=$((start + chunk - 1)); \
-        if [ $end -ge $size ]; then end=$((size - 1)); fi; \
-        if [ $start -le $end ]; then \
-          curl -fSL --retry 3 --connect-timeout 15 -r ${start}-${end} -o ${out}.part${i} "$url" & \
-        fi; i=$((i + 1)); done; \
-      wait; i=0; \
-      while [ $i -lt $n ]; do if [ -f ${out}.part${i} ]; then cat ${out}.part${i} >> ${out}; fi; i=$((i + 1)); done; \
-      rm -f ${out}.part*; }; \
-    dl "https://github.com/docker/compose/releases/download/${DOCKER_COMPOSE_VERSION}/docker-compose-linux-x86_64" \
-       /tmp/docker-dist/docker-compose-linux-x86_64 && \
-    dl "https://github.com/docker/buildx/releases/download/${DOCKER_BUILDX_VERSION}/buildx-${DOCKER_BUILDX_VERSION}.linux-amd64" \
-       /tmp/docker-dist/buildx-${DOCKER_BUILDX_VERSION}.linux-amd64 && \
-    echo "40343e21ca777173e69cff5dbafeb37c6f81f3b0d57d9e597f036e95eb63e76a  /tmp/docker-dist/docker-compose-linux-x86_64" | sha256sum -c - && \
-    echo "4fe4cc38adf48169132749b6ca22a990928db0118e3407584ee553723115d287  /tmp/docker-dist/buildx-${DOCKER_BUILDX_VERSION}.linux-amd64" | sha256sum -c - && \
-    mkdir -p /usr/local/lib/docker/cli-plugins && \
-    mv /tmp/docker-dist/docker-compose-linux-x86_64 /usr/local/lib/docker/cli-plugins/docker-compose && \
-    mv /tmp/docker-dist/buildx-${DOCKER_BUILDX_VERSION}.linux-amd64 /usr/local/lib/docker/cli-plugins/docker-buildx && \
-    chmod +x /usr/local/lib/docker/cli-plugins/docker-compose /usr/local/lib/docker/cli-plugins/docker-buildx && \
-    rm -rf /tmp/docker-dist && \
-    docker --version && docker compose version && docker buildx version
+# docker CLI / compose / buildx 插件 / CLI 配置 / buildx 状态均不在镜像内：由 compose 从宿主
+# 挂载（/usr/bin/docker、/usr/lib/docker、~/.docker 只读；~/.docker/buildx 读写并设 DOCKER_CONFIG，
+# 见 compose/tools.yml 的 dsh volumes）——版本与配置随宿主自动对齐，宿主升级后无需重建镜像
+# （此前烘入的 compose 5.6.0 落后宿主 5.8.1，缺 network.host entitlement 致 build.network: host
+# 的服务全部构建失败）。会话内 docker compose build 仍走 BuildKit（宿主 buildx 插件），默认
+# builder 为 docker driver，与宿主构建共享层缓存。布局假设为发行版包；宿主 CLI 为动态链接
+# 二进制，依赖容器 glibc（Debian 13）兼容，由 entrypoint.d/05-docker-cli-check.sh 启动自检。
 
 # dsh 会话专用 java 包装（/usr/local/bin 已在 PATH，无需 entrypoint 改动）：
 # 转发 java 容器。宿主侧刻意不提供 bin/java——nvim jdtls 的 JDK home 推导
@@ -103,7 +53,7 @@ ARG DBX_MCP_VERSION=latest
 # 当前运行容器即因此缺原生包——mcp-server 启动即退，dsh 侧报 server is disconnected）。
 # npm 11 全局安装不提升（hoist）optional 依赖，原生包位于包内嵌套路径。装完校验其落盘；
 # 并入同一 RUN 以便失败时破掉本层缓存、下次构建自动重试安装
-# （镜像与上方 docker CLI 同为 x86_64 专用，平台写死）。
+# （镜像为 x86_64 专用，平台写死）。
 RUN npm_config_registry="$NPM_REGISTRY" npm install -g pnpm@${PNPM_VERSION} @deepseek-ai/dsh@${DSH_VERSION} \
   @fission-ai/openspec@${OPENSPEC_VERSION} @dbx-app/mcp-server@${DBX_MCP_VERSION} && \
   dsh --version && openspec --version && \

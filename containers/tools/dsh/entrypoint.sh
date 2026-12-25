@@ -15,7 +15,9 @@ set -e
 #
 # 初始化步骤拆分在 entrypoint.d/（按文件名序执行，每步一个独立 bash 子进程，
 # 互不污染变量；各脚本自带 set -e，失败语义与拆分前一致：除脚本内显式容错点
-# （60 的依赖恢复 WARN、70 的浏览器 WARN）外，失败随主脚本 set -e 中止启动）：
+# （05 的 docker 自检 WARN、60 的依赖恢复 WARN、70 的浏览器 WARN）外，失败随主脚本
+# set -e 中止启动）：
+#   05-docker-cli-check.sh    docker CLI / compose / buildx / 配置目录挂载自检（WARN 不中止）
 #   10-pocket-init.sh         dsh-pocket settings.json 生成（隧道 token）
 #   20-pocket-tunnel-auto.sh  公网隧道自动开启标记
 #   30-pocket-pin.sh          固定公网 PIN 预置
@@ -37,5 +39,12 @@ done
 # 继承前置的 docker 包装脚本目录，命令与宿主同构。60-profile-deps.sh 的 profile 依赖恢复
 # 在注入之前执行，继续使用容器内原生 pnpm。
 export PATH="${HOST_PROJECT_PATH:-/home/xuqinqin/develop}/docker/bin:$PATH"
+
+# 防环境变量覆盖 docker 项目 .env 插值：基础 node 镜像自带 ENV NODE_VERSION=<基础
+# 镜像 Node 版本>，而 dsh 会话内执行 docker compose 时 shell env 优先于 .env 文件，
+# 会把 compose/languages.yml 的 node 构建参数 NODE_VERSION 从 .env 的 26.13.0 覆盖成
+# dsh 自身的 26.13.1——构建出错误 Node 版本且击穿层缓存（2026-12-24 排查）。
+# 在 exec dsh 前清掉，dsh 进程及其全部子进程（AI 会话 shell）不再携带。
+unset NODE_VERSION
 
 exec "$@"

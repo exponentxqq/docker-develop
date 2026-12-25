@@ -86,9 +86,6 @@ services:
       args:
         - NODE_VERSION=${DSH_NODE_VERSION}
         - DSH_VERSION=${DSH_VERSION}
-        - DOCKER_CLI_VERSION=${DSH_DOCKER_CLI_VERSION}
-        - DOCKER_COMPOSE_VERSION=${DSH_DOCKER_COMPOSE_VERSION}
-        - DOCKER_BUILDX_VERSION=${DSH_DOCKER_BUILDX_VERSION}
         - GH_VERSION=${DSH_GH_VERSION}
         - HOST_UID=${HOST_UID}
         - HOST_GID=${HOST_GID}
@@ -137,16 +134,14 @@ services:
       # 才能共享同一 daemon/索引库，否则报 "different cache directory" 拒连。
       # 与 volumes 的 ${CBM_DATA_PATH}:${CBM_DATA_PATH} 挂载配套。
       - CBM_CACHE_DIR=${CBM_DATA_PATH:-/data/codebase-memory-mcp}
-      # buildx 客户端状态目录（builder activity 等）重定向到 ~/.cache：会话沙箱
-      # （workspace-write）可写根不含 ~/.docker，buildx 写 activity 文件被拒，build 报
-      # "failed to update builder last activity time: ... permission denied"——只影响
-      # cwd 非 /home/docker 的会话（workstation 等项目工作区必中，2026-11-15 起 16 例）。
-      # ~/.cache 由 multi-root commonRoots（dotfiles profile）授予所有工作区可写且镜像
-      # 预建属主；buildx 自动创建缺失子目录，default（docker driver）builder 无本地
-      # 状态依赖，重定向零副作用。放 compose 而非 Dockerfile ENV：前提（.cache 可写）
-      # 是本部署配置的事实；环境级注入与镜像 ENV 同入容器 Config.Env，docker exec
-      # （run.sh 链路）同样继承（同 GH_CONFIG_DIR 用 ENV 不用 entrypoint 的理由）
-      - BUILDX_CONFIG=/home/docker/.cache/dsh-buildx
+      # docker CLI 配置目录指向宿主 ~/.docker（与 volumes 的 identity 挂载配套）：config.json
+      # （auths / aliases / credsStore 等）、cli-plugins、contexts 与宿主同一份，宿主上的
+      # docker login / 插件安装对容器即时可见。identity 而非挂到容器 home：配置内的绝对路径
+      # （context 的 TLS 材料、cliPluginsExtraDirs、<DOCKER_CONFIG>/cli-plugins）须原样可解析
+      # ——CLI 默认找的是容器 home 的 ~/.docker，故必须显式指定。用 ENV 而非 entrypoint：
+      # docker exec（run.sh 链路）同样继承（同 GH_CONFIG_DIR 的理由）。挂载为 :ro，
+      # 容器内 login / context create 报 EROFS 属预期，登录类操作在宿主执行。
+      - DOCKER_CONFIG=${HOST_HOME}/.docker
     env_file:
       # 宿主统一密钥文件（DEEPSEEK_API_KEY / ZAI_API_KEY / OPENCODE_GO_API_KEY 等）。
       # dsh 凭据解析优先级：容器环境变量 > credentials.yaml > dotenv，故由此注入的 key 压过 UI 写入的值。
@@ -187,6 +182,26 @@ services:
       # pnpm store：三端共享（宿主包装 / node 容器 / dsh 容器），同路径挂载保证
       # node_modules 符号链接在各容器内均可解析
       - ${HOST_HOME}/.local/share/pnpm/store:/home/xuqinqin/.local/share/pnpm/store
+      # npm cache：三端共享（宿主包装 / node 容器 / dsh 容器），容器内走默认
+      # 路径 ~/.npm（bind 宿主家目录；dsh 会话内 npm/npx 不再落容器可写层）
+      - ${HOST_HOME}/.npm:/home/docker/.npm
+      # docker CLI 与插件：直接只读挂载宿主发行版包布局的二进制与目录，版本随宿主自动对齐，
+      # 宿主升级后无需重建镜像（此前烘入镜像的 compose 5.6.0 落后宿主 5.8.1，缺 network.host
+      # entitlement 支持致 build.network: host 的服务全部构建失败，2026-12-24）。
+      #   - docker CLI 为单文件挂载：宿主升级替换 inode 后容器仍见旧版，up -d --force-recreate 刷新
+      #   - /usr/lib/docker 为目录挂载：宿主升级即时可见（CLI 硬编码搜索 /usr/lib/docker/cli-plugins）
+      #   - 目标 /usr/local/bin：PATH 中先于 /usr/bin 的镜像约定目录，确保覆盖镜像内残留旧版（如有）
+      - /usr/bin/docker:/usr/local/bin/docker:ro
+      - /usr/lib/docker:/usr/lib/docker:ro
+      # docker CLI 配置目录（identity，配合 environment 的 DOCKER_CONFIG）：宿主 ~/.docker 同一份。
+      # 父目录 :ro 保住凭据配置；buildx 客户端状态目录（instances / current / activity / defaults，
+      # docker-container driver 另有 certs / stores）作为子挂载 rw——每次 build 写 activity/，
+      # buildx create / use 写 instances/ 与 current，与宿主共享 builder 列表与 build history
+      # （buildx use 在任一侧执行都会切换共享的 current，compose build 的 builder 选择随宿主）。
+      # 会话沙箱对 ~/.docker 默认不可写：可写性由 dotfiles profile 的 multi-root commonRoots
+      # 授予 /home/xuqinqin/.docker/buildx（替代此前的 BUILDX_CONFIG 重定向，2026-12-24）。
+      - ${HOST_HOME}/.docker:${HOST_HOME}/.docker:ro
+      - ${HOST_HOME}/.docker/buildx:${HOST_HOME}/.docker/buildx:rw
       # docker socket：dsh 会话经此操作宿主 daemon（等价宿主 root 权限，见设计文档安全节）
       - /var/run/docker.sock:/var/run/docker.sock
       - /data/tmp:/tmp

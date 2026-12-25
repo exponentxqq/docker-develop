@@ -8,7 +8,7 @@ DeepSeek 官方开源 agent harness（开发预览版），基于 Cordis「一�
 - **基础镜像**: `node:24.21.0-slim`
 - **构建产物**: `docker-dsh:0.2.0-rc.2`
 - **安装方式**: npm 全局安装 `@deepseek-ai/dsh` + `pnpm`
-- **docker 能力**: 内置 docker CLI + compose 插件（静态二进制，版本由 `DSH_DOCKER_CLI_VERSION` / `DSH_DOCKER_COMPOSE_VERSION` 控制），经宿主 socket 操作 daemon
+- **docker 能力**: docker CLI、compose/buildx 插件、`~/.docker` 配置（只读，`DOCKER_CONFIG` 指向）与 `~/.docker/buildx` 状态（读写）均挂载宿主同一份，版本与配置随宿主自动对齐，经宿主 socket 操作 daemon
 - **gh CLI**: GitHub 命令行（静态二进制，版本由 `DSH_GH_VERSION` 控制，置于 Dockerfile 末尾以保留前序层缓存）；认证配置经 `GH_CONFIG_DIR` 落 `/data/dsh/gh`，容器重建 token 不丢；宿主侧 `docker/bin/gh` 包装转发本容器
 
 ## 端口布局（容器内）
@@ -39,8 +39,6 @@ DeepSeek 官方开源 agent harness（开发预览版），基于 Cordis「一�
 | ---------------------------- | -------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `DSH_VERSION`                | `0.2.0-rc.2`               | dsh npm 包版本                                                                                                            |
 | `DSH_NODE_VERSION`           | `24.21.0`                  | Node 基础镜像版本（官方要求 ^22.19 或 >=24.2）                                                                            |
-| `DSH_DOCKER_CLI_VERSION`     | `29.9.0`                   | 容器内 docker CLI 版本（静态二进制，与宿主对齐）                                                                          |
-| `DSH_DOCKER_COMPOSE_VERSION` | `v5.6.0`                   | 容器内 compose 插件版本                                                                                                   |
 | `DSH_GH_VERSION`             | `2.103.3`                  | 容器内 gh CLI 版本（GitHub 命令行；认证配置经 `GH_CONFIG_DIR` 落 `/data/dsh/gh` 持久）                                   |
 | `DOCKER_GID`                 | 宿主 docker 组 gid         | socket 属组（`stat -c %g /var/run/docker.sock` 查看）；compose `group_add` 依据                                           |
 | `DSH_HOST_DATA_PATH`         | `/data/dsh`                | 持久化数据（credentials、会话、dsh-pocket 设置/PIN/cloudflared）                                                          |
@@ -67,10 +65,17 @@ DeepSeek 官方开源 agent harness（开发预览版），基于 Cordis「一�
 | `${HOST_HOME}/.local/share/pnpm/store` | 同路径（identity）      | pnpm store 三端共享（宿主包装 / node 容器 / dsh 容器）    |
 | `${HOST_HOME}/.secrets`           | `/home/xuqinqin/.secrets`（只读） | 密钥文件（run.sh 内 `docker compose` 解析 env_file 需要） |
 | `/var/run/docker.sock`            | 同路径                        | 宿主 docker daemon（**等价宿主 root 权限**，见注意事项） |
+| `/usr/bin/docker`                 | `/usr/local/bin/docker`        | 宿主 docker CLI（只读；版本随宿主，宿主升级后 `up -d --force-recreate` 刷新） |
+| `/usr/lib/docker`                 | 同路径                        | compose/buildx 插件目录（只读；宿主升级即时可见） |
+| `~/.docker`                       | 同路径                        | docker CLI 配置（只读；`DOCKER_CONFIG` 指向，宿主 `docker login` 即时可见） |
+| `~/.docker/buildx`                | 同路径                        | buildx 客户端状态（读写；与宿主共享 builder 列表，沙箱可写由 commonRoots 授予） |
 
 ## 容器内 docker 与包装脚本
 
 - dsh 容器经 `/var/run/docker.sock` 操作宿主 daemon：会话内 `docker` / `docker compose` 与宿主同域，`run.sh <服务> "<命令>"` 及 `docker/bin/` 包装脚本原样可用
+- docker CLI、compose/buildx 插件、`~/.docker` 配置与 `~/.docker/buildx` 状态均为宿主同一份（compose 挂载 + `DOCKER_CONFIG=${HOST_HOME}/.docker`）：版本与配置随宿主自动对齐，宿主升级 docker 后**无需重建镜像**——插件/配置为目录挂载即时可见，`docker` CLI 为单文件挂载，宿主替换 inode 后执行 `docker compose up -d dsh --force-recreate` 刷新（秒级）
+- buildx 状态与宿主共享：宿主 `docker buildx create` 的 builder 在会话内可用、`buildx history` 共享；`docker buildx use` 在任一侧执行都会切换共享的 `current`（`docker compose build` 的 builder 随之变化）。会话沙箱对 `~/.docker` 的可写性由 dotfiles profile 的 multi-root `commonRoots`（`/home/xuqinqin/.docker/buildx`）授予
+- 配置目录只读：`docker login` / `docker context create` 等写配置的操作在宿主执行，容器内报 EROFS 属预期
 - entrypoint 在完成自身初始化后把 `${HOST_PROJECT_PATH}/docker/bin` 前置进 `PATH`（dsh 进程及其全部子进程继承），会话内 `pnpm`/`npm`/`mysql`/`java` 等与宿主同构；刻意置于 profile 依赖恢复之后，恢复动作继续用容器内原生 pnpm
 - node 族包装脚本（`pnpm`/`npm`/`yarn`）带 cwd 分流守卫：在 `/home/docker/.dsh`（仅 dsh 容器存在的 profile 数据目录）下改为本地执行容器内版本——该语境转投 node 容器会因 `run.sh` 的 cd 目录缺失而静默错位安装
 - Java 走 `java` 容器：会话内 `java` 为镜像内置包装（`/usr/local/bin/java`，转发 `run.sh java`）、`bin/mvn`、`run.sh java './gradlew …'`（JDK 11/17/21，默认 17；版本自适应由 Gradle toolchains 完成）
@@ -117,6 +122,11 @@ docker compose up -d dsh --force-recreate
 vim .env  # DSH_POCKET_TUNNEL_TOKEN=<新 token>
 rm /data/dsh/dsh-pocket/settings.json
 docker compose up -d dsh --force-recreate
+
+# 宿主升级 docker 后：插件与配置（目录挂载）已即时生效，仅 docker CLI（单文件挂载）需刷新容器
+# 注意必须用 up -d（检测到配置变化即重建）而不是 docker restart / compose restart：
+# restart 原样复用旧容器的镜像、挂载与环境变量，compose 里的任何变更都不会生效
+docker compose up -d dsh --force-recreate
 ```
 
 ## CLI 用法
@@ -143,6 +153,7 @@ docker compose build dsh && docker compose up -d dsh
 ## 注意事项
 
 - dsh 是有文件读写与命令执行能力的 agent；三类入口均有 PIN 认证保护；**已接入宿主 docker socket（等价宿主 root 权限）**，请按同等敏感度对待会话访问权限
+- 镜像本身不内置 docker：CLI / 插件 / 配置全部来自 compose 挂载，脱离 compose 单独 `docker run` 该镜像没有 docker 能力；布局假设为发行版包（`/usr/bin/docker` + `/usr/lib/docker/cli-plugins`），其他布局改 `compose/tools.yml` 中 dsh 服务的四条挂载
 - 本机/局域网入口由宿主 `3081` 承载（家庭网络内可达；家宽 NAT 后公网不可达）；
   公网入口仅经 Cloudflare 隧道进出，宿主不开任何公网入站端口
 - 容器内 CLI（`dsh --profile headless`）与常驻 Web 服务并存，各自独立会话
