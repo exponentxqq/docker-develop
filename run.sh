@@ -1,3 +1,6 @@
+#!/bin/bash
+# shebang 必备：无 shebang 时 bash 以 sh 之名 POSIX 模式执行（ENOEXEC fallback），
+# `[[ ]]`/`[ x == y ]` 等 bash 语法在 dash 语义下报错（"unexpected operator"）
 DOCKER_ROOT_DIR=$(dirname $(readlink -f "$0"))
 source "$DOCKER_ROOT_DIR/.env"
 project_path=$(pwd)
